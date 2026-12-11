@@ -7,7 +7,7 @@
 
 ## 硬件与配置
 
-准备一块表中列出的开发板、匹配的 Wi-Fi 天线、USB 数据线和一台装有 **iperf 2.x** 的电脑。P4C61-TINY 的板载 C61 需要运行支持 SDIO 和 Wi-Fi 的 ESP-Hosted 协处理器固件。[Hosted AP 示例](../../network/esp_hosted_ap/README.md)
+准备一块表中列出的开发板、匹配的 Wi-Fi 天线、USB 数据线和一台装有 **iperf 2.x** 的电脑。P4C61-TINY 的板载 C61 需要运行与 P4 主机匹配的 ESP-Hosted 3.1.0 SDIO Wi-Fi 固件。 [C61 固件构建、烧录和握手检查](../../get-started/p4_flash_c61/README.md#恢复-esp-hosted)
 
 网络模式和凭据由源码顶部的三个宏设置。SSID 为 1 到 32 字节，WPA2 密码为 8 到 63 字节。[wifi_iperf.c](main/wifi_iperf.c)
 

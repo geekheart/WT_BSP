@@ -56,9 +56,9 @@
 #define UYVY_FRAME_SIZE (FRAME_WIDTH * FRAME_HEIGHT * 2U)
 #define JPEG_CAPACITY (1024U * 1024U)
 #define JPEG_IMAGE_QUALITY 80
-#define JPEG_TARGET_FRAME_BYTES (16U * 1024U)
 #define JPEG_ENCODING_TIMEOUT_MS 250
 #define DMA_ALIGNMENT 128
+#define SD_WRITE_BATCH_BYTES (16U * 1024U)
 #define SD_STREAM_CAPACITY (128U * 1024U)
 #define SD_TASK_STACK_BYTES 6144U
 #define SD_TASK_PRIORITY 4U
@@ -84,8 +84,8 @@ static const char *TAG = "csi_save_mjpeg";
 static pipeline_t s_pipeline;
 static media_sdcard_sink_t s_output;
 
-/* 实测按单扇区写入时，CSI 采集与 SDMMC 写卡可以稳定并行。 */
-DMA_ATTR static uint8_t s_sd_buffer[MEDIA_SDCARD_SINK_SECTOR_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
+/* 使用内部 DMA 缓冲，将连续的 JPEG 数据按多个扇区提交给写卡驱动。 */
+DMA_ATTR static uint8_t s_sd_buffer[SD_WRITE_BATCH_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
 static StackType_t s_sd_task_stack[SD_TASK_STACK_BYTES / sizeof(StackType_t)];
 
 /* 给静态 StreamBuffer 多留 1 字节，供 FreeRTOS 区分缓冲为空或写满。 */
@@ -117,7 +117,6 @@ static media_jpeg_encoder_t s_encoder = {
     .width = FRAME_WIDTH,
     .height = FRAME_HEIGHT,
     .quality = JPEG_IMAGE_QUALITY,
-    .target_frame_bytes = JPEG_TARGET_FRAME_BYTES,
     .timeout_ms = JPEG_ENCODING_TIMEOUT_MS,
     .output_buffer = s_jpeg,
     .output_capacity = sizeof(s_jpeg),

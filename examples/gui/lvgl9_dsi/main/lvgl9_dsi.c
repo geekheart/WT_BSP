@@ -22,6 +22,12 @@
 #error "The official benchmark requires the LVGL performance monitor and snapshot support. See README.md."
 #endif
 
+#ifdef LVGL9_P4C61_CACHE_WORKAROUND
+#include "esp_attr.h"
+#include "hal/cache_hal.h"
+#include "hal/cache_ll.h"
+#endif
+
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
@@ -115,6 +121,19 @@ static portMUX_TYPE s_touch_lock = portMUX_INITIALIZER_UNLOCKED;
 /* ==================== [Macros] ============================================ */
 
 /* ==================== [Global Functions] ================================== */
+
+#ifdef LVGL9_P4C61_CACHE_WORKAROUND
+/* GNU ld maps __real_cache_hal_init to the SDK implementation. */
+void __real_cache_hal_init(const cache_hal_config_t *config);
+
+/* CPU0 alone is running here. Set L1D to mode 0 before CPU1 can contend for
+ * the shared cache (espressif/esp-idf#19369). Leave L1I and L2 as configured. */
+void IRAM_ATTR __wrap_cache_hal_init(const cache_hal_config_t *config)
+{
+    __real_cache_hal_init(config);
+    cache_ll_preload_set_strategy(1, CACHE_TYPE_DATA, CACHE_LL_ID_ALL, CACHE_LL_PRELOAD_UNTIL_FETCH_DONE);
+}
+#endif
 
 void app_main(void)
 {

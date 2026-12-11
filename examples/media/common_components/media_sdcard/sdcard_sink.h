@@ -31,7 +31,7 @@ extern "C" {
 /* ==================== [Defines] =========================================== */
 
 /**
- * @brief SD 扇区大小，也是单次暂存写入的上限，单位为字节。
+ * @brief SD 扇区大小，单位为字节。
  */
 #define MEDIA_SDCARD_SINK_SECTOR_BYTES 512U
 
@@ -42,11 +42,11 @@ extern "C" {
  */
 typedef struct {
     /**
-     * @brief 单扇区写入的内部 DMA 缓冲区，须满足 DMA 的对齐要求。
+     * @brief 写卡任务借用的内部 DMA 暂存缓冲区，须满足 DMA 的对齐要求。
      */
     uint8_t *staging;
     /**
-     * @brief 暂存缓冲区容量，单位为字节，至少为 MEDIA_SDCARD_SINK_SECTOR_BYTES。
+     * @brief 暂存缓冲区容量，单位为字节，至少一个扇区。按完整扇区合并写入，尾部不足一扇区的空间闲置。
      */
     size_t staging_capacity;
     /**
@@ -129,6 +129,10 @@ typedef struct {
      * @brief 写卡任务借用的 DMA 暂存缓冲区，由调用方持有。
      */
     uint8_t *staging;
+    /**
+     * @brief 写卡任务可使用的暂存容量，单位为字节，已向下取整到扇区大小的倍数。
+     */
+    size_t staging_capacity;
     /**
      * @brief 从调用方借用的字节流缓冲区存储。
      */

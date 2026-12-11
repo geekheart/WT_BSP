@@ -9,7 +9,7 @@ WT9932P4C61-TINY 的 ESP32-P4 主控通过四线 SDIO slot 1 使用板载 ESP32-
 
 - 一块 WT9932P4C61-TINY 和一根 USB 数据线。通过 FUSB USB Serial/JTAG 接口烧录主机固件并查看串口日志。
 - 一台带浏览器的手机或电脑，以及一个启用 DHCP 的测试 Wi-Fi 网络。
-- 板载 ESP32-C61 已运行支持 SDIO、Wi-Fi AP 和 STA 的 ESP-Hosted 协处理器固件。BSP 使用 ESP-Hosted 3.1.0，官方说明 3.x MCU 主机兼容 2.x 协处理器固件，并推荐协处理器也使用 3.x。需要准备 C61 固件时，可参考官方 AP+STA 示例中的 `cp/` 工程，选择 `esp32c61` 目标和 SDIO 传输。 [ESP-Hosted 3.1.0](https://components.espressif.com/components/espressif/esp_hosted/versions/3.1.0/readme) · [MCU 版本兼容性](https://github.com/espressif/esp-hosted-mcu/blob/235aca95b52e3501b55eeb610b0275d288edc8c2/docs/migration.md#compatibility) · [官方 AP+STA 示例](https://github.com/espressif/esp-hosted-mcu/blob/235aca95b52e3501b55eeb610b0275d288edc8c2/examples/wifi/apsta/README.md)
+- 板载 ESP32-C61 使用与 P4 主机匹配的 ESP-Hosted 3.1.0 SDIO Wi-Fi 固件。 [C61 固件构建、烧录和握手检查](../../get-started/p4_flash_c61/README.md#恢复-esp-hosted)
 
 ## 选板、构建与烧录
 

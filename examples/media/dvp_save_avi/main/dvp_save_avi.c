@@ -51,9 +51,11 @@
 #define FRAME_TIMEOUT_US INT64_C(3000000)
 #define JPEG_CAPACITY (1024U * 1024U)
 #define JPEG_IMAGE_QUALITY 60U
+#define JPEG_MIN_QUALITY 20U
 #define JPEG_TARGET_FRAME_BYTES (16U * 1024U)
 #define JPEG_ENCODING_TIMEOUT_MS 200U
 #define DMA_ALIGNMENT 128
+#define SD_WRITE_BATCH_BYTES (8U * 1024U)
 #define SD_STREAM_CAPACITY (128U * 1024U)
 #define SD_TASK_STACK_BYTES 6144U
 #define SD_TASK_PRIORITY 4U
@@ -73,8 +75,8 @@ static const char *TAG = "dvp_save_avi";
 static pipeline_t s_pipeline;
 static media_sdcard_sink_t s_output;
 
-/* 写卡任务每次提交一个扇区，使用支持 DMA 的片内缓冲。 */
-DMA_ATTR static uint8_t s_sd_buffer[MEDIA_SDCARD_SINK_SECTOR_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
+/* 使用片内 DMA 缓冲，将连续的 JPEG 数据按多个扇区写入 SD 卡。 */
+DMA_ATTR static uint8_t s_sd_buffer[SD_WRITE_BATCH_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
 static StackType_t s_sd_task_stack[SD_TASK_STACK_BYTES / sizeof(StackType_t)];
 
 /* 给静态 StreamBuffer 多留 1 字节，供 FreeRTOS 区分缓冲为空或写满。 */
@@ -106,6 +108,7 @@ static media_jpeg_encoder_t s_encoder = {
     .width = FRAME_WIDTH,
     .height = FRAME_HEIGHT,
     .quality = JPEG_IMAGE_QUALITY,
+    .min_quality = JPEG_MIN_QUALITY,
     .target_frame_bytes = JPEG_TARGET_FRAME_BYTES,
     .timeout_ms = JPEG_ENCODING_TIMEOUT_MS,
     .output_buffer = s_jpeg,

@@ -61,6 +61,7 @@
 #define H264_BITRATE 8000000U
 #define H264_CAPACITY (512U * 1024U)
 #define DMA_ALIGNMENT 128
+#define SD_WRITE_BATCH_BYTES (4U * 1024U)
 #define SD_STREAM_CAPACITY (512U * 1024U)
 #define SD_TASK_STACK_BYTES 6144U
 #define SD_TASK_PRIORITY 4U
@@ -86,8 +87,8 @@ static const char *TAG = "csi_save_h264";
 static pipeline_t s_pipeline;
 static media_sdcard_sink_t s_output;
 
-/* 写卡任务借用内部 DMA 缓冲，按扇区向 SDMMC 提交数据。 */
-DMA_ATTR static uint8_t s_sd_buffer[MEDIA_SDCARD_SINK_SECTOR_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
+/* 1080p 采集和编码期间，限制单次多扇区传输的长度。 */
+DMA_ATTR static uint8_t s_sd_buffer[SD_WRITE_BATCH_BYTES] __attribute__((aligned(DMA_ALIGNMENT)));
 static StackType_t s_sd_task_stack[SD_TASK_STACK_BYTES / sizeof(StackType_t)];
 
 /* 给静态 StreamBuffer 多留 1 字节，供 FreeRTOS 区分缓冲为空或写满。 */

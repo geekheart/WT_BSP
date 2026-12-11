@@ -43,9 +43,12 @@
 #define DVP_NO_BUFFER UINT32_MAX
 #define DVP_SCCB_PROBE_TIMEOUT_MS 100
 #define DVP_XCLK_SETTLE_MS 10U
-#define DVP_CORE_DIVIDER_MASK (HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_NUM_M | \
-                               HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_NUMERATOR_M | \
-                               HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_DENOMINATOR_M)
+/* S31 LCD_CAM core mux 2 selects APLL. A zero divider field divides by one. */
+#define DVP_CORE_CLOCK_APLL (2U << HP_SYS_CLKRST_REG_LCDCAM_CLK_SRC_SEL_S)
+#define DVP_CORE_CLOCK_MASK (HP_SYS_CLKRST_REG_LCDCAM_CLK_SRC_SEL_M | \
+                             HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_NUM_M | \
+                             HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_NUMERATOR_M | \
+                             HP_SYS_CLKRST_REG_LCDCAM_CLK_DIV_DENOMINATOR_M)
 
 /* ==================== [Typedefs] ========================================== */
 
@@ -53,7 +56,7 @@
 
 static bool valid_wiring(const wt_bsp_dvp_config_t *config);
 static TickType_t ticks_ceil(uint32_t ms);
-static esp_err_t change_core_divider(wt_bsp_dvp_t dvp, bool restore);
+static esp_err_t change_core_clock(wt_bsp_dvp_t dvp, bool restore);
 static esp_err_t prepare_clocks(wt_bsp_dvp_t dvp);
 static esp_err_t route_input(wt_bsp_dvp_t dvp, gpio_num_t gpio, uint32_t signal, bool invert, int function);
 static esp_err_t start_xclk(wt_bsp_dvp_t dvp);
@@ -388,7 +391,7 @@ static TickType_t ticks_ceil(uint32_t ms)
     return (TickType_t)(((uint64_t)ms * configTICK_RATE_HZ + 999U) / 1000U);
 }
 
-static esp_err_t change_core_divider(wt_bsp_dvp_t dvp, bool restore)
+static esp_err_t change_core_clock(wt_bsp_dvp_t dvp, bool restore)
 {
     esp_err_t result = ESP_OK;
     PERIPH_RCC_ATOMIC() {
@@ -400,20 +403,18 @@ static esp_err_t change_core_divider(wt_bsp_dvp_t dvp, bool restore)
             idle = !(REG_READ(LCDCAM_CAM_CTRL1_REG) & LCDCAM_CAM_START) &&
                    !(REG_READ(LCDCAM_LCD_USER_REG) & LCDCAM_LCD_START);
         }
-        /* The verified S31 mode uses the 120 MHz core source at divider 1. */
-        if (!idle || (core & HP_SYS_CLKRST_REG_LCDCAM_CLK_SRC_SEL_M) !=
-                (1U << HP_SYS_CLKRST_REG_LCDCAM_CLK_SRC_SEL_S)) {
+        if (!idle) {
             result = ESP_ERR_INVALID_STATE;
         } else {
             if (!restore) {
-                dvp->saved_core_divider = core & DVP_CORE_DIVIDER_MASK;
-                dvp->owns_core_divider = true;
+                dvp->saved_core_clock = core & DVP_CORE_CLOCK_MASK;
+                dvp->owns_core_clock = true;
             }
-            const uint32_t target = restore ? dvp->saved_core_divider : 0;
+            const uint32_t target = restore ? dvp->saved_core_clock : DVP_CORE_CLOCK_APLL;
             const uint32_t gated = core & ~HP_SYS_CLKRST_REG_LCDCAM_CLK_EN;
             REG_WRITE(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG, gated);
             if (REG_READ(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG) == gated) {
-                REG_WRITE(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG, (gated & ~DVP_CORE_DIVIDER_MASK) | target);
+                REG_WRITE(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG, (gated & ~DVP_CORE_CLOCK_MASK) | target);
             } else {
                 result = ESP_FAIL;
             }
@@ -421,11 +422,11 @@ static esp_err_t change_core_divider(wt_bsp_dvp_t dvp, bool restore)
             const uint32_t restored_gate = (current & ~HP_SYS_CLKRST_REG_LCDCAM_CLK_EN) |
                                            (core & HP_SYS_CLKRST_REG_LCDCAM_CLK_EN);
             REG_WRITE(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG, restored_gate);
-            if (REG_READ(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG) != ((core & ~DVP_CORE_DIVIDER_MASK) | target)) {
+            if (REG_READ(HP_SYS_CLKRST_LCDCAM_LCDCAM_CTRL0_REG) != ((core & ~DVP_CORE_CLOCK_MASK) | target)) {
                 result = ESP_FAIL;
             }
             if (restore && result == ESP_OK) {
-                dvp->owns_core_divider = false;
+                dvp->owns_core_clock = false;
             }
         }
     }
@@ -446,10 +447,6 @@ static esp_err_t prepare_clocks(wt_bsp_dvp_t dvp)
     }
     dvp->pm_lock_held = true;
 #endif
-    result = change_core_divider(dvp, false);
-    if (result != ESP_OK) {
-        return result;
-    }
     result = esp_clk_tree_enable_src(SOC_MOD_CLK_APLL, true);
     if (result != ESP_OK) {
         return result;
@@ -464,6 +461,11 @@ static esp_err_t prepare_clocks(wt_bsp_dvp_t dvp)
     }
     if (actual_hz != DVP_APLL_HZ) {
         return ESP_ERR_INVALID_STATE;
+    }
+    /* Select the shared core clock only after acquiring its 120 MHz source. */
+    result = change_core_clock(dvp, false);
+    if (result != ESP_OK) {
+        return result;
     }
     PERIPH_RCC_ACQUIRE_ATOMIC(PERIPH_LCD_CAM_MODULE, references) {
         if (references == 0) {
@@ -565,8 +567,8 @@ static esp_err_t release_clocks_and_pins(wt_bsp_dvp_t dvp)
         dvp->routed_gpios &= ~(UINT64_C(1) << pin);
     }
 
-    if (dvp->owns_core_divider) {
-        esp_err_t result = change_core_divider(dvp, true);
+    if (dvp->owns_core_clock) {
+        esp_err_t result = change_core_clock(dvp, true);
         if (result != ESP_OK) {
             return result;
         }
@@ -695,6 +697,8 @@ static esp_err_t open_capture(wt_bsp_dvp_t dvp, i2c_master_bus_handle_t bus)
     if (result != ESP_OK) {
         return result;
     }
+    /* Controller creation resets the receiver sampling edge. Apply the sensor mode afterward. */
+    cam_ll_enable_invert_pclk(CAM_LL_GET_HW(0), sensor->invert_pclk);
     result = esp_cam_ctlr_get_frame_buffer_len(dvp->controller, &dvp->buffer_size);
     if (result != ESP_OK) {
         return result;

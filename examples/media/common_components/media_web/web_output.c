@@ -12,6 +12,8 @@
 #include "web_output.h"
 
 #include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
 #include "lwip/sockets.h"
@@ -33,6 +35,7 @@ static esp_err_t save_start_info(web_output_sink_t *sink, const uint8_t *init, s
 static esp_err_t serve_page(httpd_req_t *request);
 static esp_err_t serve_favicon(httpd_req_t *request);
 static esp_err_t serve_stream(httpd_req_t *request);
+static esp_err_t stream_status(httpd_req_t *request);
 static esp_err_t stop_stream(httpd_req_t *request);
 static void read_viewer(httpd_req_t *request, char *viewer, size_t capacity);
 static int send_stream_data(httpd_handle_t server, int socket, const char *data, size_t size, int flags);
@@ -114,6 +117,7 @@ esp_err_t web_output_sink_start(web_output_sink_t *sink)
         { .uri = "/", .method = HTTP_GET, .handler = serve_page, .user_ctx = sink },
         { .uri = "/favicon.ico", .method = HTTP_GET, .handler = serve_favicon },
         { .uri = sink->config.stream_uri, .method = HTTP_GET, .handler = serve_stream, .user_ctx = sink },
+        { .uri = "/stream/status", .method = HTTP_GET, .handler = stream_status, .user_ctx = sink },
         { .uri = "/stream/stop", .method = HTTP_POST, .handler = stop_stream, .user_ctx = sink },
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
@@ -280,6 +284,7 @@ static esp_err_t serve_stream(httpd_req_t *request)
     if (ret == ESP_OK) {
         xSemaphoreTake(sink->released, 0);
         read_viewer(request, sink->viewer, sizeof(sink->viewer));
+        sink->stream_sequence = 0;
         sink->cancel_requested = false;
         sink->have_start_info = false;
         reset_queue(sink);
@@ -287,6 +292,29 @@ static esp_err_t serve_stream(httpd_req_t *request)
     }
     xSemaphoreGive(sink->lock);
     return ret;
+}
+
+static esp_err_t stream_status(httpd_req_t *request)
+{
+    web_output_sink_t *sink = request->user_ctx;
+    char viewer[sizeof(sink->viewer)];
+    read_viewer(request, viewer, sizeof(viewer));
+
+    xSemaphoreTake(sink->lock, portMAX_DELAY);
+    const bool active = sink->request && !sink->cancel_requested && !sink->stopping &&
+                        viewer[0] != '\0' && strcmp(viewer, sink->viewer) == 0;
+    const uint32_t sequence = sink->stream_sequence;
+    xSemaphoreGive(sink->lock);
+
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    if (!active) {
+        httpd_resp_set_status(request, "404 Not Found");
+        return httpd_resp_send(request, NULL, 0);
+    }
+    char value[sizeof("4294967295")];
+    snprintf(value, sizeof(value), "%" PRIu32, sequence);
+    httpd_resp_set_type(request, "text/plain");
+    return httpd_resp_sendstr(request, value);
 }
 
 static esp_err_t stop_stream(httpd_req_t *request)
@@ -396,6 +424,7 @@ static size_t dequeue_packet(web_output_sink_t *sink, bool *stopping)
         sink->queued_bytes -= size;
         sink->head = (sink->head + 1U) % MEDIA_WEB_QUEUE_DEPTH;
         --sink->count;
+        ++sink->stream_sequence;
         sink->read_offset = sink->count == 0 ? 0 : (sink->read_offset + size) % config->queue_capacity;
     }
     xSemaphoreGive(sink->lock);
@@ -411,13 +440,23 @@ static void send_stream(web_output_sink_t *sink, httpd_req_t *request)
     bool first = true;
     for (;;) {
         bool stopping;
-        const size_t size = dequeue_packet(sink, &stopping);
-        if (size == 0) {
-            if (stopping || ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FRAME_WAIT_MS)) == 0) {
-                httpd_resp_send_chunk(request, NULL, 0);
-                return;
+        size_t size = dequeue_packet(sink, &stopping);
+        if (size == 0 && !stopping) {
+            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(FRAME_WAIT_MS)) != 0) {
+                continue;
             }
-            continue;
+            /* 等待超时时，帧或停止请求可能刚刚到达。 */
+            size = dequeue_packet(sink, &stopping);
+        }
+        if (size == 0) {
+            if (first && !stopping) {
+                httpd_resp_set_status(request, "503 Service Unavailable");
+                httpd_resp_set_type(request, "text/plain");
+                httpd_resp_sendstr(request, "No preview frame available");
+            } else {
+                httpd_resp_send_chunk(request, NULL, 0);
+            }
+            return;
         }
         if (first) {
             /* 响应头须在第一次 HTTP 分块写入之前设置。每个新连接单独发送初始化段。 */

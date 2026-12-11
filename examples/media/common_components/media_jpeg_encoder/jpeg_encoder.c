@@ -55,6 +55,7 @@ esp_err_t media_jpeg_encoder_open(void *context)
         return ESP_ERR_INVALID_STATE;
     }
     if (encoder->quality == 0 || encoder->quality > JPEG_MAX_QUALITY ||
+            encoder->min_quality > encoder->quality ||
             (encoder->timeout_ms <= 0 && encoder->timeout_ms != -1)) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -165,7 +166,9 @@ static void adjust_quality(media_jpeg_encoder_t *encoder, size_t frame_bytes)
         /* 超过目标越多，下一帧质量降得越多，避免对当前帧重复编码。 */
         const uint64_t excess = frame_bytes - target;
         const uint64_t step = 1U + 4U * excess / target;
-        encoder->active_quality = step < encoder->active_quality ? encoder->active_quality - (unsigned)step : 1U;
+        const unsigned min_quality = encoder->min_quality ? encoder->min_quality : 1U;
+        const unsigned margin = encoder->active_quality - min_quality;
+        encoder->active_quality -= step < margin ? (unsigned)step : margin;
     } else if (frame_bytes < target - target / 8U && encoder->active_quality < encoder->quality) {
         /* 给下一帧留出余量，防止质量在目标值附近来回切换。 */
         ++encoder->active_quality;

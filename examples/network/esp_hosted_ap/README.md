@@ -9,7 +9,7 @@ WT9932P4C61-TINY 的 ESP32-P4 主控通过四线 SDIO 与板载 ESP32-C61 通信
 
 - 一块 WT9932P4C61-TINY 和一根 USB 数据线。通过板卡的 FUSB USB Serial/JTAG 接口烧录主机固件并查看串口日志。
 - 一台支持 WPA2-Personal 的手机或电脑，用于连接热点。
-- 板载 ESP32-C61 已运行支持 SDIO 和 Wi-Fi SoftAP 的 ESP-Hosted 协处理器固件。BSP 使用 ESP-Hosted 3.1.0，乐鑫推荐协处理器使用 3.x。需要准备 C61 固件时，可参考官方 SoftAP 示例的 `cp/` 工程，选择 `esp32c61` 目标和 SDIO 传输。 [ESP-Hosted 3.1.0](https://components.espressif.com/components/espressif/esp_hosted/versions/3.1.0/readme) · [官方 SoftAP 示例](https://github.com/espressif/esp-hosted-mcu/blob/235aca95b52e3501b55eeb610b0275d288edc8c2/examples/wifi/softap/README.md)
+- 板载 ESP32-C61 使用与 P4 主机匹配的 ESP-Hosted 3.1.0 SDIO Wi-Fi 固件。 [C61 固件构建、烧录和握手检查](../../get-started/p4_flash_c61/README.md#恢复-esp-hosted)
 
 ## 配置、构建与烧录
 
@@ -46,7 +46,15 @@ I (27893) esp_hosted_ap: DHCP assigned 192.168.4.2 to <client MAC>
 I (32363) esp_hosted_ap: Client <client MAC> left (AID 1)
 ```
 
-本次实测的主机端为 ESP-Hosted 3.1.0，板载 C61 固件为 2.12.8。主机在握手时记录 `major version mismatch`，随后完成热点启动和客户端联网。
+上述 DHCP 和 ping 记录来自旧版 C61 固件 2.12.8，当时 P4 主机 3.1.0 在握手时记录了 `major version mismatch`。
+
+在 WT9932P4C61-TINY（P4 v3.2、C61HF4 v1.0）上将 C61 更新到 3.1.0 后，用 ESP-IDF v6.1 重新运行本例。复位后观察 22 秒，主机通过四线 SDIO 读到匹配的从机版本，热点已启动，期间未出现版本不匹配或应用重启。本轮保留了 `eh_sdio: Reset co-processor using GPIO[13]` 启动警告，仅复测版本握手和 AP 启动。
+
+```log
+I (1985) esp_hosted_ap: ESP-Hosted host version: 3.1.0
+I (1985) esp_hosted_ap: ESP32-C61 firmware version: 3.1.0
+I (2215) esp_hosted_ap: Access point WT-Hosted-AP ready on channel 1, IPv4 address: 192.168.4.1
+```
 
 - 若串口报告无法连接 ESP32-C61，检查协处理器固件及其 SDIO 传输配置。
 - 若客户端能发现热点但无法连接，核对热点名称、密码和当前接入数量。若能连接却没有取得地址，确认客户端启用了 DHCP。

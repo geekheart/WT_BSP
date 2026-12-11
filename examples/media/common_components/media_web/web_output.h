@@ -199,6 +199,10 @@ typedef struct {
      */
     char viewer[24];
     /**
+     * @brief 当前会话中已交给发送任务的分段数，用于让浏览器识别停滞的预览。
+     */
+    uint32_t stream_sequence;
+    /**
      * @brief 当前页面已请求结束预览。
      */
     bool cancel_requested;

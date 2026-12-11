@@ -31,7 +31,7 @@ fMP4 节点使用槽内的生产时间生成媒体时间戳，每帧一个分片
 ## 硬件准备
 
 - WT9932P4C61-TINY、SC2336 MIPI CSI 摄像头模组、Wi-Fi 天线、USB 数据线。断电后核对接口和模组标识，再连接 CSI 排线和天线。[板卡配置](../../../components/wt_bsp/boards/WT9932P4C61-TINY/board.json)
-- 通过 FUSB USB Serial/JTAG 接口给 P4 烧录并查看日志。板载 ESP32-C61 须运行支持 SDIO 和 Wi-Fi SoftAP 的 ESP-Hosted 协处理器固件。[乐鑫 SoftAP 示例](https://github.com/espressif/esp-hosted-mcu/tree/235aca95b52e3501b55eeb610b0275d288edc8c2/examples/wifi/softap)
+- 通过 FUSB USB Serial/JTAG 接口给 P4 烧录并查看日志。板载 ESP32-C61 使用与 P4 主机匹配的 ESP-Hosted 3.1.0 SDIO Wi-Fi 固件。 [C61 固件构建、烧录和握手检查](../../get-started/p4_flash_c61/README.md#恢复-esp-hosted)
 
 ## 选板、构建与烧录
 

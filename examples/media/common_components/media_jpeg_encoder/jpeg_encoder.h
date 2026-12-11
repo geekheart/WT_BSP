@@ -92,6 +92,11 @@ typedef struct {
      * @brief 输入是否结束，由管线节点维护。
      */
     bool input_finished;
+
+    /**
+     * @brief 自适应编码的最低 JPEG 质量，取值不超过 quality。设为 0 时下限为 1。
+     */
+    unsigned min_quality;
 } media_jpeg_encoder_t;
 
 /* ==================== [Global Prototypes] ================================= */

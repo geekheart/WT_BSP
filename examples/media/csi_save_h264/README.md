@@ -17,7 +17,7 @@ flowchart LR
     task -->|"四线 SDMMC"| file[("VID00001.h264")]
 ```
 
-应用提供三块对齐的 PSRAM 采集缓冲。ISP 每帧写 1080 行，编码器按 16 行宏块读取，缓冲区实际预留 1088 行。管线在编码器用完原始帧后归还 CSI 缓冲，写卡节点把输出字节复制进 512 KiB 的静态 StreamBuffer。流缓冲满时，管线等待写卡任务腾出空间。 [管线组装](main/pipeline.c) · [H.264 编码节点](../common_components/media_h264_encoder/h264_encoder.c) · [异步写卡节点](../common_components/media_sdcard/sdcard_sink.c)
+应用提供三块对齐的 PSRAM 采集缓冲。ISP 每帧写 1080 行，编码器按 16 行宏块读取，缓冲区实际预留 1088 行。管线在编码器用完原始帧后归还 CSI 缓冲，写卡节点把输出字节复制进 512 KiB 的静态 StreamBuffer，写卡任务用 4 KiB 内部 DMA 缓冲合并连续数据。流缓冲满时，管线等待写卡任务腾出空间。 [管线组装](main/pipeline.c) · [H.264 编码节点](../common_components/media_h264_encoder/h264_encoder.c) · [异步写卡节点](../common_components/media_sdcard/sdcard_sink.c)
 
 首个 IDR 关键帧前带有解码所需的 SPS 和 PPS。到达时限后，源节点报告输入结束，管线排空待写的编码数据。写卡任务同步并关闭临时文件，改名成功后，串口才打印成品路径、帧数和实际保存帧率。
 
@@ -59,16 +59,20 @@ ffmpeg -v error -xerror -f h264 -i VID00001.h264 -f null -
 
 裸码流携带编码器标称帧率。评估实际保存速度时，用串口记录的首末帧时间与帧数计算，并与 `nb_read_frames` 核对。
 
-## WT9932P4C61-TINY 实机结果
+## P4C61 与 P4X 实机结果
 
-在 WT9932P4C61-TINY（ESP32-P4 v3.2）上，默认配置使用 200 MHz PSRAM、512 KiB 写卡流缓冲和四线 40 MHz SDMMC。一次约 10 秒的录像保存了 239 帧。将文件从卡上读回，主机与开发板计算的 CRC32 均为 `2aecc285`，FFmpeg 完整解码出 239 帧 1920 × 1080 的画面。
+在 P4C61 上使用同一张 FAT32 卡，固定 200 MHz PSRAM、512 KiB 流缓冲和四线 40 MHz SDMMC。512 B 暂存时 10 秒保存 164 帧（16.43 FPS），管线累计等待写卡缓冲 4.12 秒。改用 4 KiB 暂存后，10 秒保存 280 帧（28.08 FPS），将录制时限延长到 30 秒保存 843 帧（28.11 FPS）。两次写卡等待均为 0 毫秒，均完成 SD 卸载。读回的两份成品均通过板端与主机的 CRC32 比对（`8dd4bd74`、`bd7d990d`），FFmpeg 分别解码出 280 和 843 帧。
+
+P4X 使用相同参数做同卡对照，10 秒录像从 16.09 升至 28.15 FPS。4 KiB 暂存的成品读回后 CRC32 为 `7b0af7dd`，FFmpeg 全片解码 281 帧，与板端计数相同。
+
+在 WT9932P4C61-TINY（ESP32-P4 v3.2）上，早期单扇区写入测试使用 200 MHz PSRAM、512 KiB 写卡流缓冲和四线 40 MHz SDMMC。一次约 10 秒的录像保存了 239 帧。将文件从卡上读回，主机与开发板计算的 CRC32 均为 `2aecc285`，FFmpeg 完整解码出 239 帧 1920 × 1080 的画面。
 
 ```log
 I (11190) csi_save_h264: Saved /sdcard/VID00001.h264: 239 frames, 9.93 s, 8220027 H.264 bytes, 23.96 FPS
 I (11190) csi_save_h264: SD buffer peak: 524288 bytes, producer wait: 1431.82 ms, drain: 0.01 ms
 ```
 
-`producer wait` 是管线在流缓冲写满后累计等待空位的时间。写卡任务运行在 CPU1，每次向文件提交 512 字节。流缓冲写满后，CPU0 要等 CPU1 腾出空间才能取下一帧。同一配置再次录制时，等待缩短到 69 ms，实际保存帧率升至 27.83 FPS。两段录像都用满了 512 KiB 缓冲。
+`producer wait` 是管线在流缓冲写满后累计等待空位的时间。上述单扇区测试中，写卡任务运行在 CPU1，每次向文件提交 512 字节。流缓冲写满后，CPU0 要等 CPU1 腾出空间才能取下一帧。同一配置再次录制时，等待缩短到 69 ms，实际保存帧率升至 27.83 FPS。两段录像都用满了 512 KiB 缓冲。
 
 下面是在同一块板和同一张卡上，用临时参数做的对照。采集模式、8 Mb/s 目标码率和四线 40 MHz SDMMC 一致。
 

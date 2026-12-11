@@ -67,7 +67,24 @@ I (2307) lvgl9_dsi: Brightness 88%
 
 在配套 ST7102 屏幕上，通过 DSI 回读 `0x52`（亮度）和 `0x54`（控制位）。请求 10%、50%、100% 时，亮度分别读到 `0x1A`、`0x80`、`0xFF`，控制位均为 `0x24`。请求 0% 时，两者分别为 `0x00`、`0x20`。在这块 P4C61-TINY 配套屏上拖动滑条，滑条和数字正常更新，目视整屏背光没有明显变化。寄存器读回验证了屏控芯片收到的设定值，测量背光电路还需核对该模组的接线。
 
+### ESP-IDF v6.1 的双核启动
+
+WT9932P4C61-TINY 上的 ESP32-P4 v3.2 在双核启动时可能在 `app_main()` 之前出现 Load/Store access fault。ESP-IDF v6.1.0 在缓存初始化时把 L1 D-cache 仲裁模式设为 2。为避免两核争用引起活锁，本例在 SDK 初始化缓存后、启动 CPU1 前将 L1 D-cache 设为模式 0。L1 指令缓存和 L2 缓存沿用 SDK 的设置。[乐鑫对仲裁模式的说明](https://github.com/espressif/esp-idf/issues/19369#issuecomment-7036569583) · [v6.1 缓存初始化](https://github.com/espressif/esp-idf/blob/v6.1/components/hal/cache_hal.c)
+
+此处理仅在本示例使用 WT9932P4C61-TINY、芯片最低修订版 ≥ v3.0、双核和 ESP-IDF v6.1.0 时启用。升级 SDK 后请核对上游修复，并在实板复测软件复位、触摸与跑分；高缓存缺失率的负载可能受仲裁模式影响。v6.1.1 仍配置模式 2，本例在该版本上的实板表现待验证。[v6.1.1 缓存初始化](https://github.com/espressif/esp-idf/blob/v6.1.1/components/hal/cache_hal.c#L116)
+
+实板对照使用 ESP-IDF v6.1.0、P4 v3.2、双核 400 MHz、200 MHz PSRAM，并启用 CSI 供电。两版滑条的 `sdkconfig`、依赖锁、bootloader 和分区表逐字节相同。每次通过 FUSB 软件复位后采集 3 秒串口日志；发生异常并自行重启的轮次计为失败。
+
+| L1 D-cache 模式 | 复位次数 | 出现启动异常的轮数 |
+| --- | ---: | ---: |
+| 2（原版） | 30 | 2 |
+| 0（本例规避） | 60 | 0 |
+
+原版两次故障均发生在 `app_main()` 之前，异常均为 `Load access fault`，`MTVAL=0x40092ed0`。规避版 60 轮均进入了滑条界面。最后一轮手动拖动滑条，串口依次报告 `Brightness 10%` 和 `Brightness 100%`。
+
 ### 官方 benchmark
+
+双核启动复测用同板、同配置各跑一轮官方 16 场景。原版（L1 D-cache 模式 2）平均 92 FPS，规避版（模式 0）平均 93 FPS。两轮的渲染均为 8 ms，刷新提交均为 0 ms，均生成了成绩表。
 
 在 480 × 640 的配套屏上运行 LVGL 9.4.0 官方 benchmark。其平均 FPS 对 16 个场景等权计算。渲染和刷新提交耗时以整毫秒报告，DMA2D 的异步复制在提交后继续进行。压力测试的成绩表可在每个 120 Hz 垂直同步节拍更新，实际滚动速度取决于完成的绘制与传输。 [LVGL 基准程序](https://github.com/lvgl/lvgl/blob/v9.4.0/demos/benchmark/lv_demo_benchmark.c)
 

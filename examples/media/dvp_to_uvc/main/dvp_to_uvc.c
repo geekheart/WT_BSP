@@ -21,10 +21,10 @@
 #endif
 
 #if !defined(CONFIG_TINYUSB_RHPORT_HS) || !defined(CONFIG_FORMAT_MJPEG_CAM1) || \
-    !defined(CONFIG_UVC_MODE_ISOC_CAM1) || defined(CONFIG_UVC_CAM1_MULTI_FRAMESIZE) || \
+    !defined(CONFIG_UVC_MODE_BULK_CAM1) || defined(CONFIG_UVC_CAM1_MULTI_FRAMESIZE) || \
     defined(CONFIG_UVC_SUPPORT_TWO_CAM) || CONFIG_UVC_CAM1_FRAMESIZE_WIDTH != 1280 || \
     CONFIG_UVC_CAM1_FRAMESIZE_HEIGT != 720 || CONFIG_UVC_CAM1_FRAMERATE != 30
-#error "Configure a single 1280x720 at 30 FPS high-speed isochronous MJPEG stream. See README.md."
+#error "Configure a single 1280x720 at 30 FPS high-speed bulk MJPEG stream. See README.md."
 #endif
 
 #include "dvp.h"

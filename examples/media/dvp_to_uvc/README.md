@@ -15,7 +15,7 @@ flowchart LR
         source["DVP 源节点"] -->|"UYVY 地址和长度"| jpeg["JPEG 处理节点"]
         jpeg -->|"JPEG 地址和长度"| usb["UVC 输出节点"]
     end
-    usb -->|"J1 · 高速等时 MJPEG"| host["主机"]
+    usb -->|"J1 · 高速 Bulk MJPEG"| host["主机"]
 ```
 
 应用提供静态对象、任务栈和 DMA 缓冲。`pipeline_connect()` 按图中的顺序组织节点。`app_main()` 在 CPU0 打开并启动 DVP，随后启动 runner 和 USB。`UVC ready on J1` 表示 USB 已初始化。首个 JPEG 到达 UVC 节点时，该节点记录分辨率和字节数。 [节点连接](main/pipeline.c) · [应用入口](main/dvp_to_uvc.c)
@@ -44,7 +44,7 @@ cd examples/media/dvp_to_uvc
 idf.py set-board
 ```
 
-示例默认启用 I²C、DVP、250 MHz PSRAM 和外部静态缓冲，向主机公布单路 1280×720、30 FPS 的高速等时 MJPEG。 [示例默认配置](sdkconfig.defaults)
+示例默认启用 I²C、DVP、250 MHz PSRAM 和外部静态缓冲。J1 使用 `usb_device_uvc` 组件的高速 Bulk IN 端点，向主机公布单路 1280×720、30 FPS 的 MJPEG 视频。若复用旧工程的 `sdkconfig`，请在 `idf.py menuconfig` 的 `USB Device UVC → USB Cam1 Config → UVC cam1 transfer mode` 中选择 `Bulk`。 [示例默认配置](sdkconfig.defaults)
 
 ### 构建与烧录
 
@@ -67,10 +67,12 @@ idf.py -p PORT flash monitor
 I (747) wt_bsp_dvp_gc2145: GC2145 PID=0x2145, configured for 1280x720 UYVY
 I (748) usbd_uvc: UVC Device Start, Version: 1.3.1
 I (748) dvp_to_uvc: UVC ready on J1: 1280x720 MJPEG at 30 FPS
-I (863) media_uvc: First JPEG frame: 1280x720, 134124 bytes
+I (863) media_uvc: First JPEG frame: 1280x720, 180643 bytes
 ```
 
 本地仿真用 GC2145 的 SCCB 模型和 720p30 UYVY 帧源验证传感器探测、采集启动、首帧编码和 UVC 初始化。esp-emu v1.2.0 的虚拟 USB 主机支持 buffer DMA 模式，本示例使用 TinyUSB FIFO 模式，主机枚举和视频播放需通过 J1 实板验证。 [本地仿真验收](../../../AGENTS.md#本地仿真验收)
+
+实板使用 `usb_device_uvc 1.3.1` 和 `tinyusb 0.19.0~3`。Windows 从 J1 读到高速 Bulk IN 端点 `0x81`，最大包长 512 字节。在 ESP-IDF v6.1 和 v6.1.1 下，每版复位两次，每次启动后开关摄像头两次，每次采集 180 帧。另外每版快速重开 12 次，每次采集 24 帧。两版各收到 1,008 帧，全部独立解码为 1280×720，常规采集约为 30 FPS。v6.1.1 另连续采集 900 帧，全部通过相同检查，实测 30.001 FPS。
 
 ## 故障排查
 

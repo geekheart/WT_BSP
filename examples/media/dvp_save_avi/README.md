@@ -7,7 +7,7 @@
 
 ## 视频管线
 
-应用在 CPU0 打开并启动 DVP，随后推进管线。DVP 在两块静态 PSRAM 缓冲中提供 UYVY 帧，每帧 1,843,200 字节。硬件编码结束后，管线归还采集缓冲。AVI 节点输出文件头、帧块和索引，SD 节点将这些字节复制到静态 128 KiB PSRAM 流缓冲，由 CPU1 的写卡任务通过 512 字节内部 DMA 缓冲逐扇区写入。流缓冲满时，管线等待写卡任务腾出空间。 [应用入口](main/dvp_save_avi.c) · [管线组装](main/pipeline.c) · [SD 写入](../common_components/media_sdcard/sdcard_sink.c)
+应用在 CPU0 打开并启动 DVP，随后推进管线。DVP 在两块静态 PSRAM 缓冲中提供 UYVY 帧，每帧 1,843,200 字节。硬件编码结束后，管线归还采集缓冲。AVI 节点输出文件头、帧块和索引，SD 节点将这些字节复制到静态 128 KiB PSRAM 流缓冲，由 CPU1 的写卡任务使用内部 DMA 缓冲，每批最多写入 8 KiB（16 个扇区）。流缓冲满时，管线等待写卡任务腾出空间。 [应用入口](main/dvp_save_avi.c) · [管线组装](main/pipeline.c) · [SD 写入](../common_components/media_sdcard/sdcard_sink.c)
 
 ```mermaid
 flowchart LR

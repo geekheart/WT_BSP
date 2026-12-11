@@ -38,54 +38,95 @@
     const start = document.querySelector("#start");
     const stop = document.querySelector("#stop");
     let preview;
+    let timer;
+    let playing = true;
+    let retryDelay = 1000;
 
-    function releasePreview(session) {
-        return fetch("/stream/stop?" + session.query, { method: "POST", keepalive: true });
-    }
-
-    async function stopPreview(message) {
+    function closeAttempt() {
+        clearTimeout(timer);
         const session = preview;
+        if (!session) return;
         preview = null;
-        stop.disabled = true;
-        status.textContent = message;
-        if (session) {
-            frame.replaceChildren();
-            try {
-                await releasePreview(session);
-            } catch {
-                // 无线链路已断开时仍允许用户再次尝试。
-            }
-            session.image.removeAttribute("src");
-        }
-        start.disabled = false;
+        session.controller.abort();
+        session.image.removeAttribute("src");
+        frame.replaceChildren();
+
+        // 停止请求只释放旧会话。热点掉线时，按钮和新会话仍应立即可用。
+        const release = new AbortController();
+        const timeout = setTimeout(() => release.abort(), 3000);
+        fetch("/stream/stop?" + session.query, {
+            method: "POST", keepalive: true, signal: release.signal
+        }).catch(() => {}).finally(() => clearTimeout(timeout));
     }
 
-    function startPreview() {
+    function retry(session) {
+        if (preview !== session) return;
+        closeAttempt();
+        status.textContent = "正在重试预览…请确认手机仍连接开发板热点。";
+        timer = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(4000, 2 * retryDelay);
+    }
+
+    async function checkStream(session) {
+        // 浏览器在 MJPEG 连接结束后可能保留最后一帧，也可能不触发 image.error。
+        timer = setTimeout(() => retry(session), 3000);
+        try {
+            const response = await fetch("/stream/status?" + session.query, {
+                cache: "no-store", signal: session.controller.signal
+            });
+            if (!response.ok) return retry(session);
+            const sequence = await response.text();
+            if (preview !== session) return;
+            if (!/^\d+$/.test(sequence) || sequence === session.sequence) return retry(session);
+            session.sequence = sequence;
+            clearTimeout(timer);
+            timer = setTimeout(() => checkStream(session), 2500);
+        } catch {
+            retry(session);
+        }
+    }
+
+    function connect() {
+        if (!playing || preview) return;
         const image = new Image();
         const id = crypto.getRandomValues(new Uint32Array(2)).join("-");
-        const session = { image, query: "viewer=" + id };
+        const session = { image, query: "viewer=" + id, controller: new AbortController() };
         preview = session;
         image.id = "preview";
         image.alt = "摄像头实时画面";
-        start.disabled = true;
-        stop.disabled = false;
-        status.textContent = "等待摄像头画面…";
+        timer = setTimeout(() => retry(session), 6000);
         image.addEventListener("load", () => {
-            if (preview === session) {
-                frame.replaceChildren(image);
-                status.textContent = "正在预览";
-            }
+            if (preview !== session) return;
+            clearTimeout(timer);
+            frame.replaceChildren(image);
+            status.textContent = "正在预览";
+            retryDelay = 1000;
+            timer = setTimeout(() => checkStream(session), 2500);
         }, { once: true });
-        image.addEventListener("error", () => {
-            if (preview === session) stopPreview("预览已断开。请确认开发板热点仍已连接，或关闭另一处预览后重试。");
-        }, { once: true });
+        image.addEventListener("error", () => retry(session), { once: true });
         image.src = "/stream.mjpg?" + session.query;
     }
 
+    function startPreview() {
+        playing = true;
+        start.disabled = true;
+        stop.disabled = false;
+        retryDelay = 1000;
+        status.textContent = "等待摄像头画面…";
+        connect();
+    }
+
     start.addEventListener("click", startPreview);
-    stop.addEventListener("click", () => stopPreview("预览已停止。"));
-    window.addEventListener("pagehide", () => {
-        if (preview) releasePreview(preview).catch(() => {});
+    stop.addEventListener("click", () => {
+        playing = false;
+        closeAttempt();
+        stop.disabled = true;
+        start.disabled = false;
+        status.textContent = "预览已停止。";
+    });
+    window.addEventListener("pagehide", closeAttempt);
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && playing) startPreview();
     });
     startPreview();
 </script>

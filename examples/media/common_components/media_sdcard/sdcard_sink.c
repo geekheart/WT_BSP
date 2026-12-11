@@ -46,6 +46,7 @@ static void report_result(media_sdcard_sink_t *sink, esp_err_t status, bool done
 static void release_runtime(media_sdcard_sink_t *sink);
 static esp_err_t patch_file(media_sdcard_sink_t *sink);
 static esp_err_t finish_file(media_sdcard_sink_t *sink);
+static size_t write_capacity_at(const media_sdcard_sink_t *sink, size_t offset);
 static esp_err_t flush_staging(media_sdcard_sink_t *sink);
 static esp_err_t close_file(media_sdcard_sink_t *sink, esp_err_t prior_result);
 
@@ -70,10 +71,12 @@ esp_err_t media_sdcard_sink_open(media_sdcard_sink_t *sink, const char *temporar
     if (sink->task != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (ranges_overlap(config->staging, MEDIA_SDCARD_SINK_SECTOR_BYTES,
+    const size_t staging_capacity = config->staging_capacity -
+                                    config->staging_capacity % MEDIA_SDCARD_SINK_SECTOR_BYTES;
+    if (ranges_overlap(config->staging, staging_capacity,
                        config->stream_storage, config->stream_storage_size) ||
             ranges_overlap(config->task_stack, config->task_stack_size,
-                           config->staging, MEDIA_SDCARD_SINK_SECTOR_BYTES) ||
+                           config->staging, staging_capacity) ||
             ranges_overlap(config->task_stack, config->task_stack_size,
                            config->stream_storage, config->stream_storage_size)) {
         return ESP_ERR_INVALID_ARG;
@@ -93,6 +96,7 @@ esp_err_t media_sdcard_sink_open(media_sdcard_sink_t *sink, const char *temporar
         .temporary_path = temporary_path,
         .completed_path = completed_path,
         .staging = config->staging,
+        .staging_capacity = staging_capacity,
         .stream_storage = config->stream_storage,
         .stream_storage_size = config->stream_storage_size,
         .fd = fd,
@@ -234,7 +238,7 @@ static esp_err_t check_write(media_sdcard_sink_t *sink, const void *data, size_t
     if (size > (size_t)INT32_MAX) {
         return ESP_ERR_INVALID_SIZE;
     }
-    if (size != 0 && (ranges_overlap(data, size, sink->staging, MEDIA_SDCARD_SINK_SECTOR_BYTES) ||
+    if (size != 0 && (ranges_overlap(data, size, sink->staging, sink->staging_capacity) ||
                       ranges_overlap(data, size, sink->stream_storage, sink->stream_storage_size))) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -315,9 +319,8 @@ static void writer_task(void *context)
             break;
         }
 
-        /* 将零散输入按文件扇区边界凑齐，每次向底层提交最多一个扇区。 */
-        const size_t available = MEDIA_SDCARD_SINK_SECTOR_BYTES -
-                                 sink->file_position % MEDIA_SDCARD_SINK_SECTOR_BYTES;
+        const size_t write_start = sink->file_position - sink->staged_bytes;
+        const size_t available = write_capacity_at(sink, write_start) - sink->staged_bytes;
         const size_t received = xStreamBufferReceive(sink->stream, sink->staging + sink->staged_bytes,
                                                       available, 0);
         if (received != 0) {
@@ -398,7 +401,7 @@ static esp_err_t patch_file(media_sdcard_sink_t *sink)
     size_t offset = sink->patch_offset;
     size_t remaining = sink->patch_size;
     while (remaining != 0) {
-        const size_t available = MEDIA_SDCARD_SINK_SECTOR_BYTES - offset % MEDIA_SDCARD_SINK_SECTOR_BYTES;
+        const size_t available = write_capacity_at(sink, offset);
         const size_t copied = remaining < available ? remaining : available;
         memcpy(sink->staging, next, copied);
         sink->staged_bytes = copied;
@@ -429,6 +432,13 @@ static esp_err_t finish_file(media_sdcard_sink_t *sink)
         return status;
     }
     return rename(sink->temporary_path, sink->completed_path) == 0 ? ESP_OK : ESP_FAIL;
+}
+
+static size_t write_capacity_at(const media_sdcard_sink_t *sink, size_t offset)
+{
+    /* 回写位置或恢复后的追加位置可能落在扇区内。先补齐该扇区，使下一批从扇区边界开始。 */
+    const size_t sector_offset = offset % MEDIA_SDCARD_SINK_SECTOR_BYTES;
+    return sector_offset == 0 ? sink->staging_capacity : MEDIA_SDCARD_SINK_SECTOR_BYTES - sector_offset;
 }
 
 static esp_err_t flush_staging(media_sdcard_sink_t *sink)

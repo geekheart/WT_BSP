@@ -17,10 +17,10 @@ flowchart LR
     jpeg -->|"完整 JPEG 帧"| avi["AVI 封装"]
     avi -->|"文件头、帧块、索引"| sd["media_sdcard · StreamBuffer"]
     sd -->|"连续字节"| writer["写卡任务"]
-    writer -->|"逐扇区写入"| file[("REC00001.AVI")]
+    writer -->|"16 KiB 合并写入"| file[("REC00001.AVI")]
 ```
 
-编码完毕后，管线将 UYVY 帧归还给 CSI。SD 节点把封装结果复制到应用提供的静态 128 KiB PSRAM 流缓冲，写卡任务用 512 字节 DMA 缓冲写入。流缓冲满时，管线等待写卡任务腾出空间。SDMMC 请求四线 40 MHz。编码器根据上一帧的大小调整后续帧质量，目标为每帧 16 KiB，实际数据量随画面变化。 [JPEG 编码](../common_components/media_jpeg_encoder/jpeg_encoder.c) · [SD 写入](../common_components/media_sdcard/sdcard_sink.c) · [SDMMC 吞吐量测试](../../benchmark/sdmmc/README.md)
+编码完毕后，管线将 UYVY 帧归还给 CSI。SD 节点把封装结果复制到应用提供的静态 128 KiB PSRAM 流缓冲，写卡任务用内部 DMA 缓冲将连续数据合并成 16 KiB 再写入，结束时写完尾部。流缓冲满时，管线等待写卡任务腾出空间。SDMMC 请求四线 40 MHz。JPEG 以固定质量 80 编码。细节丰富的画面占用更多卡空间，慢卡可能降低实际保存帧率。 [JPEG 编码](../common_components/media_jpeg_encoder/jpeg_encoder.c) · [SD 写入](../common_components/media_sdcard/sdcard_sink.c) · [SDMMC 吞吐量测试](../../benchmark/sdmmc/README.md)
 
 ## 如何使用本示例
 
@@ -59,16 +59,26 @@ idf.py -p PORT flash monitor
 串口同时报告流缓冲峰值、管线等待写入空间的累计时间，以及收尾时排空流缓冲的耗时。
 ## 示例输出
 
-以下是 WT9932P4C61-TINY 的本地仿真日志节选。卡镜像已占用前两个编号，本次录像使用 `00003`。
+以下是 WT9932P4C61-TINY 以固定质量 80 录制仿真测试图的日志节选。
 
 ```log
-I (426) csi_save_avi: Capture/JPEG on CPU0, SD writer on CPU1
-I (446) csi_save_avi: SD bus: 4-bit, 40000 kHz
-I (450) csi_save_avi: Recording /sdcard/REC00003.AVI: 1280x720 at 30 FPS
-I (10505) csi_save_avi: Saved /sdcard/REC00003.AVI: 300 frames, 9.97 s, 6051062 JPEG bytes, 30.00 FPS
-I (10505) csi_save_avi: SD buffer peak: 32066 bytes, producer wait: 0.00 ms, drain: 0.01 ms
-I (10505) csi_save_avi: SD card unmounted
+I (580) csi_save_avi: Capture/JPEG on CPU0, SD writer on CPU1
+I (600) csi_save_avi: SD bus: 4-bit, 40000 kHz
+I (604) csi_save_avi: Recording /sdcard/REC00001.AVI: 1280x720 at 30 FPS
+I (10664) csi_save_avi: Saved /sdcard/REC00001.AVI: 300 frames, 9.97 s, 10166421 JPEG bytes, 30.00 FPS
+I (10665) csi_save_avi: SD buffer peak: 34568 bytes, producer wait: 0.00 ms, drain: 0.01 ms
+I (10665) csi_save_avi: SD card unmounted
 ```
+
+## P4X 实板画质复测
+
+ESP-IDF v6.1 下，WT9932P4X-TINY 搭配 SC2336 将 `REC00010.AVI` 写入 FAT32 卡，实测 300 帧、30.00 FPS，文件大小为 17,992,730 字节。读回的 CRC32 为 `7d5e36dd`，与板端一致。FFmpeg 解码全部 300 帧，每帧的亮度和色度量化表均与质量 80 的参考帧一致。本次实板复测未使用标准色卡，实物色准未测。
+
+## 写卡批量大小的历史对照
+
+以下数据采自旧版以每帧 16 KiB 为目标的自适应编码配置。在 P4C61 上使用同一张 FAT32 卡，以 200 MHz PSRAM、四线 40 MHz SDMMC 各录制 10 秒。512 B 暂存时保存 221 帧（22.18 FPS），管线累计等待写卡缓冲 7.29 秒；16 KiB 暂存时保存 300 帧（30.00 FPS），等待时间为 0 毫秒。成品读回后板端与主机 CRC32 均为 `a5307122`，FFmpeg 解码出全部 300 帧。
+
+P4X 使用相同参数做同卡对照，实际保存帧率从 26.31 升至 30.00 FPS。16 KiB 暂存的 AVI 成品读回后 CRC32 为 `0060e78b`，FFmpeg 全片解码 300 帧，与板端计数相同。
 
 ## 本地仿真
 

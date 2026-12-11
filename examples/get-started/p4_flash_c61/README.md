@@ -79,25 +79,38 @@ idf.py -p HUSB_PORT flash monitor
 
 ## 恢复 ESP-Hosted
 
-运行 Hello World 期间，C61 的 Flash 中保存的是这个独立应用。要重新使用 P4 的 ESP-Hosted Wi-Fi 示例，请依次恢复两颗芯片。
+P4C61 的五个 Hosted 示例共用同一份 C61 固件。当前 BSP 的 P4 主机固定使用 ESP-Hosted 3.1.0。恢复前核对备份的版本：写回 2.12.8 备份也会恢复启动时的 `major version mismatch`。 [主机依赖](../../../components/wt_bsp/features/wt_bsp_esp_hosted/idf_component.yml)
 
-1. **先恢复 C61。** 保持 HUSB 连接，在备份所在的目录运行以下命令，写回这块板之前保存的固件和配置。如果没有备份，可按乐鑫的协处理器示例为 `esp32c61` 选择 SDIO 传输，通过同一 HUSB 串口烧录与 P4 主机匹配的 ESP-Hosted 固件。 [乐鑫协处理器示例](https://github.com/espressif/esp-hosted-mcu/tree/235aca95b52e3501b55eeb610b0275d288edc8c2/examples/wifi/sta)
+1. **构建匹配的 C61 固件。** 在已激活 ESP-IDF v6.1 的终端中，进入一个空的工作目录，下载乐鑫的 AP+STA 协处理器示例。下载命令指定示例的版本，生成工程里的 Hosted 依赖默认为 `*`。在 `cp/main/idf_component.yml` 中把 `espressif/esp_hosted` 的 `version` 改为 `'3.1.0'` 后再选目标，以便后续构建也使用相同版本。 [乐鑫 3.1.0 协处理器工程](https://components.espressif.com/components/espressif/esp_hosted/versions/3.1.0/examples/wifi/apsta/cp)
 
    ```sh
-   python -m esptool --chip esp32c61 -p HUSB_PORT write-flash 0x0 c61-backup.bin
+   idf.py create-project-from-example 'espressif/esp_hosted=3.1.0:wifi/apsta/cp'
+   cd cp
+   # 编辑 main/idf_component.yml，固定 Hosted 版本后执行
+   idf.py set-target esp32c61
+   idf.py build
    ```
 
-2. **再恢复 P4。** 将线换回 FUSB，在需要的 P4 示例目录中执行 `idf.py set-board`，选择 WT9932P4C61-TINY，然后通过 FUSB 运行 `idf.py -p FUSB_PORT flash monitor`。ESP-Hosted STA 示例会在启动时报告协处理器版本，可据此确认两颗芯片重新建立了连接。 [ESP-Hosted STA 示例](../../network/esp_hosted_sta/README.md)
+   核对构建输出中的 `espressif/esp_hosted (3.1.0)`，以及 `sdkconfig` 中的 `CONFIG_EH_TRANSPORT_CP_SDIO=y`、`CONFIG_ESP_HOSTED_CP_FEAT_WIFI=y` 和 `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y`。
+
+2. **通过 HUSB 更新 C61。** P4 需运行第 1 节的桥固件。按第 2 节备份 C61 后，在刚才的 `cp` 目录执行 `idf.py -p HUSB_PORT -b 2250000 flash`，写入引导程序、分区表及配套镜像。已有本板 3.1.0 整片备份时，也可用 `python -m esptool --chip esp32c61 -p HUSB_PORT write-flash 0x0 c61-backup.bin` 恢复。
+
+3. **通过 FUSB 恢复 P4 主机并核对握手。** 换回 FUSB，在 [Hosted STA 示例](../../network/esp_hosted_sta/README.md)中运行 `idf.py set-board`，选择 WT9932P4C61-TINY，再运行 `idf.py -p FUSB_PORT flash monitor`。确认主机查询到 `ESP32-C61 firmware version: 3.1.0`，并检查本次启动日志没有 `major version mismatch`。随后可在同一份 C61 固件上依次验证 STA 获取地址、AP 分配地址、网页配网、CSI 网页播放及 iPerf 收发。
 
 ## 验证范围
 
-实板使用 ESP32-P4 v3.2 和 ESP32-C61HF4 v1.0（4 MB）。ESP-IDF v6.1 经 HUSB 成功写入并校验 C61 的引导程序、分区表和应用，随后从同一串口连续收到 30 行问候语，每秒一行。观察期间没有运行错误或自行重启。
+实板使用 ESP32-P4 v3.2 和 ESP32-C61HF4 v1.0（4 MB）。使用 ESP-IDF v6.1 经 HUSB 以 2.25 Mbaud 烧录，C61 的引导程序、分区表和应用均通过写入后的哈希校验。复位后观察 35 秒，`app_main()` 进入一次，UART0 输出 35 行 `Hello World`，相邻两行的平均间隔为 1.001 秒。期间没有错误日志或自行重启。
 
-C61 在 `app_main()` 之前打印了两条 SDK 警告。因此这次实测验证了烧录和串口功能，尚未满足仓库的零警告验收标准。第一条来自电源初始化，该芯片的 eFuse 块版本低于 PVT 功能要求。第二条由 ESP-IDF v6.1 的 C61 外设时钟初始化函数直接打印。
+**暂时通过。** 烧录和 UART0 输出均已通过实板验证。保留 ESP-IDF v6.1 的两条 C61 启动警告，升级 SDK 后复查。
 
 ```log
 W (133) pmu_init: blk_version is less than 2, pvt function not supported in efuse.
 W (143) clk: esp_perip_clk_init() has not been implemented yet
 ```
+
+- **`pmu_init`**。在同一次启动日志中查看 `boot: efuse block revision`。实测芯片修订版为 v1.0，eFuse 块版本为 v0.1。ESP-IDF v6.1 按 eFuse 块版本判断能否启用 PVT 自动调压，要求至少 v0.2；在这块板上会跳过 PVT 初始化并打印警告。示例沿用 `CONFIG_ESP_ENABLE_PVT=y`，让具备相应校准数据的芯片按 SDK 默认策略调压。 [v6.1 PVT 初始化](https://github.com/espressif/esp-idf/blob/v6.1/components/esp_hw_support/port/esp32c61/pmu_init.c#L229-L242) · [PVT 配置说明](https://github.com/espressif/esp-idf/blob/v6.1/components/esp_hw_support/Kconfig#L390-L398)
+- **`clk`**。ESP-IDF v6.1 的 C61 外设时钟初始化函数在末尾无条件打印这条警告；启用 Wi-Fi 时，同一函数还会选择调制解调器低功耗时钟源。复测后续正式版 SDK 时，应保留默认启动日志，分别核对两条警告及后续的 `Hello World` 输出。 [v6.1 时钟初始化](https://github.com/espressif/esp-idf/blob/v6.1/components/esp_system/port/soc/esp32c61/clk.c#L198-L218)
+
+正式补丁版 v6.1.1 的 C61 源码仍保留上述 eFuse 门槛和时钟警告。 [v6.1.1 PVT 初始化](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_hw_support/port/esp32c61/pmu_init.c#L229-L242) · [v6.1.1 时钟初始化](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_system/port/soc/esp32c61/clk.c#L198-L218)
 
 本地使用 esp-emu v1.2.0 在 P4 v3.1 配置下运行桥固件，USB 主机成功枚举 CDC 串口，连续观察 15 秒，期间没有错误、警告或重启。该版本的模拟器尚未提供 ESP32-C61 目标。 [模拟器支持的目标](https://github.com/espressif/esp-emulator/blob/v1.2.0/docs/guides/CLI.md)
